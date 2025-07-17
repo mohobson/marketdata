@@ -35,7 +35,7 @@ ROBINHOOD_PASSWORD = os.getenv('ROBINHOOD_PASSWORD')
 rs.login(username=ROBINHOOD_USERNAME,
          password=ROBINHOOD_PASSWORD,
          expiresIn=86400,
-         by_sms=True,
+         #by_sms=True,
          mfa_code=totp)
 
 def main():
