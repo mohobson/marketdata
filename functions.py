@@ -45,6 +45,8 @@ def get_watchlist_tickers(name):
 def get_tickers():
     tickers = (rs.markets.get_top_100(info='symbol')) # gathers top 100 tickers on Robinhood
     tickers = tickers + get_watchlist_tickers('weed stocks')
+    tickers = tickers + get_watchlist_tickers('State Street Sectors')
+    tickers = tickers + get_watchlist_tickers('Vanguard Sectors')
     tickers = tickers + get_watchlist_tickers('watchlist')
     tickers = ticker_cleanup(tickers)
     return tickers
