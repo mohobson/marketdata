@@ -7,6 +7,7 @@ import time
 import smtplib
 import os
 import sys
+import traceback
 import pandas as pd
 import datetime
 import openpyxl
@@ -21,24 +22,23 @@ import functions
 import CSP
 import SMA
 import analyzepositions
-import pyotp
+import robinhood_session
 
-# load time-based one time password from .env file or os environment
-TOTP = os.getenv('TOTP')
+failed_sections = []
 
-# authenticate with dual-factor app inside robinhood
-totp = pyotp.TOTP(TOTP).now()
-
-ROBINHOOD_USERNAME = os.getenv('ROBINHOOD_USERNAME')
-ROBINHOOD_PASSWORD = os.getenv('ROBINHOOD_PASSWORD')
-
-rs.login(username=ROBINHOOD_USERNAME,
-         password=ROBINHOOD_PASSWORD,
-         expiresIn=86400,
-         #by_sms=True,
-         mfa_code=totp)
+def run_section(name, func, *args):
+    # one broken section shouldn't stop the rest of the report from being sent
+    try:
+        return func(*args)
+    except Exception as e:
+        traceback.print_exc()
+        functions.warn(name + ' section failed: ' + repr(e))
+        failed_sections.append(name)
+        return []
 
 def main():
+    robinhood_session.login()
+
     # set default SMAs
     N1 = 50
     N2 = 200
@@ -57,10 +57,10 @@ def main():
     # in functions module so they can go to Excel
 
 
-    put_df = functions.create_dataframe(CSP.cash_secured_put(tickers))
-    signal_df = functions.create_dataframe(SMA.all_signals(tickers, N1, N2))
-    option_positions_df = functions.create_dataframe(analyzepositions.analyze_option_positions())
-    stock_positions_df = functions.create_dataframe(analyzepositions.analyze_stock_positions())
+    put_df = functions.create_dataframe(run_section('CSP', CSP.cash_secured_put, tickers))
+    signal_df = functions.create_dataframe(run_section('Buy or Sell Signals', SMA.all_signals, tickers, N1, N2))
+    option_positions_df = functions.create_dataframe(run_section('Option Positions', analyzepositions.analyze_option_positions))
+    stock_positions_df = functions.create_dataframe(run_section('Stock Positions', analyzepositions.analyze_stock_positions))
 
     # use ExcelWriter to write to different sheets
     filename = 'robinhood.xlsx'
@@ -98,14 +98,16 @@ def main():
     toaddr = os.getenv('toaddr')
     fromaddr = os.getenv('fromaddr')
     
+    email_sent = False
     try:
         functions.sendgrid_email_with_attachment(toaddr, fromaddr, subject, filename, filepath)
         # functions.send_postmark_email(toaddr2, fromaddr2, subject, filename, filepath)
         # functions.send_email_with_attachment(toaddr, subject, filename, filepath)
+        email_sent = True
         print('\nEMAIL SENT\n')
 
-    except:
-        print('NO EMAIL SENT')
+    except Exception as e:
+        print('NO EMAIL SENT: ' + repr(e))
 
     print(put_df)
 
@@ -118,6 +120,10 @@ def main():
             os.remove(os.path.join(dir_name, item))
 
     rs.logout()
+
+    # exit with an error so Render marks the run as failed
+    if failed_sections or not email_sent:
+        sys.exit(1)
 
 if __name__ == '__main__':
     main()

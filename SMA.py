@@ -257,12 +257,20 @@ def crossover(ticker, p1, p2, name1, name2):
 # takes a list of tickers and runs calcSMA function for each one
 def all_signals(tickers, SMA1, SMA2):
     return_signals = []
+    failed = []
     for ticker in tickers:
         # return_signals.append(calcSMA(ticker, SMA1, SMA2))
-        signals = calcSMA(ticker, SMA1, SMA2)
+        try:
+            signals = calcSMA(ticker, SMA1, SMA2)
+        except Exception as e: # e.g. no price data, or listed too recently for the longer SMA
+            failed.append(ticker)
+            functions.warn('SMA skipped ' + str(ticker) + ': ' + repr(e))
+            continue
         for signal in signals:
             if signal != None:
                 return_signals.append(signal)
+    if len(failed) == len(tickers):
+        raise RuntimeError('no signals could be calculated')
     return return_signals
 
 # calcSMA('GE', 50, 200)
