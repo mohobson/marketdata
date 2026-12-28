@@ -11,14 +11,21 @@ from robin_stocks import robinhood as rs
 
 def cash_secured_put(tickers):
     cheap_tickers = []
+    failed = []
     put_data = []
     price_dict = {}
     expiration_date = str(functions.get_third_friday())
     for ticker in tickers: #iterate thru top 100 tickers on Robinhood
-        price = rs.stocks.get_latest_price(ticker,priceType=None,includeExtendedHours=True) # get the latest price for each ticker
-        if float(price[0]) < 15.0: # if the latest price is less than $15, add it to my list
-            cheap_tickers.append(ticker)
-            price_dict[str(ticker)] = price
+        try:
+            price = rs.stocks.get_latest_price(ticker,priceType=None,includeExtendedHours=True) # get the latest price for each ticker
+            if float(price[0]) < 15.0: # if the latest price is less than $15, add it to my list
+                cheap_tickers.append(ticker)
+                price_dict[str(ticker)] = price
+        except Exception as e:
+            failed.append(ticker)
+            functions.warn('CSP skipped ' + str(ticker) + ': ' + repr(e))
+    if len(failed) == len(tickers):
+        raise RuntimeError('no prices could be loaded')
     for cheap_ticker in cheap_tickers: # iterate thru list of <$15 tickers, pass if no option chain
         try:
             put_options = rs.options.find_options_by_specific_profitability(cheap_ticker, expirationDate=expiration_date, strikePrice=None, optionType='put', typeProfit='chance_of_profit_short', profitFloor=0.0, profitCeiling=1.0, info=None) # get options data for ticker. returns a list of dictionaries of kay/value pairs for all stock option market data

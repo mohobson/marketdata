@@ -7,6 +7,7 @@ import os
 import sys
 import pandas as pd
 import datetime
+import html
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from email.mime.base import MIMEBase
@@ -14,6 +15,13 @@ from email import encoders
 
 # # if I need to use Postmark
 # from postmarker.core import PostmarkClient
+
+# problems that didn't stop the job; these are listed in the report email
+warnings = []
+
+def warn(message):
+    print('WARNING: ' + message)
+    warnings.append(message)
 
 def get_third_friday(): # modified to two fridays from next
     today = datetime.date.today()
@@ -43,18 +51,26 @@ def get_watchlist_tickers(name):
     return watchlist_tickers
 
 def get_tickers():
-    tickers = (rs.markets.get_top_100(info='symbol')) # gathers top 100 tickers on Robinhood
-    tickers = tickers + get_watchlist_tickers('weed stocks')
-    tickers = tickers + get_watchlist_tickers('State Street Sectors')
-    tickers = tickers + get_watchlist_tickers('Vanguard Sectors')
-    tickers = tickers + get_watchlist_tickers('watchlist')
+    # if one list can't be loaded, carry on with the others
+    tickers = []
+    try:
+        tickers += rs.markets.get_top_100(info='symbol') # gathers top 100 tickers on Robinhood
+    except Exception as e:
+        warn('Could not load the Robinhood top 100: ' + repr(e))
+    for name in ['weed stocks', 'State Street Sectors', 'Vanguard Sectors', 'watchlist']:
+        try:
+            tickers += get_watchlist_tickers(name)
+        except Exception as e:
+            warn('Could not load watchlist "' + name + '": ' + repr(e))
     tickers = ticker_cleanup(tickers)
+    if not tickers:
+        raise RuntimeError('No tickers could be loaded from Robinhood')
     return tickers
 
 def ticker_cleanup(tickers):
     clean_tickers = []
     for ticker in tickers:
-        if ticker not in clean_tickers:
+        if ticker and ticker not in clean_tickers:
             clean_tickers.append(ticker)
     return clean_tickers
 
@@ -98,11 +114,16 @@ def sendgrid_email_with_attachment(toaddr, fromaddr, subject, filename, filepath
     from dotenv import load_dotenv
     load_dotenv()
 
+    warning_html = ''
+    if warnings:
+        items = ''.join('<li>' + html.escape(w) + '</li>' for w in warnings)
+        warning_html = '<p>Problems during this run:</p><ul>' + items + '</ul>'
+
     message = Mail(
         to_emails=toaddr,
         subject=subject,
         from_email=fromaddr,
-        html_content='<strong>Robinhood report, see attached. You may be interested in the charts below.</strong>'
+        html_content='<strong>Robinhood report, see attached. You may be interested in the charts below.</strong>' + warning_html
     )
 
     with open(filename, 'rb') as f:
@@ -138,15 +159,12 @@ def sendgrid_email_with_attachment(toaddr, fromaddr, subject, filename, filepath
 
     message.attachment = a_list
     
-    try:
-        sg = SendGridAPIClient(os.environ.get('SENDGRID_API_KEY'))
-        response = sg.send(message)
-        print(response.status_code)
-        print(response.body)
-        print(response.headers)
-    except Exception as e:
-        print('\nEMAIL NOT SENT')
-        print(e.message)
+    # errors are handled by the caller, so a failed send is never reported as sent
+    sg = SendGridAPIClient(os.environ.get('SENDGRID_API_KEY'))
+    response = sg.send(message)
+    print(response.status_code)
+    print(response.body)
+    print(response.headers)
 
 # ## Basic Layout for using Postmark if needed 
 
