@@ -6,12 +6,15 @@ import smtplib
 import os
 import sys
 import pandas as pd
+import requests
 import datetime
 import html
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from email.mime.base import MIMEBase
 from email import encoders
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 # # if I need to use Postmark
 # from postmarker.core import PostmarkClient
@@ -50,13 +53,33 @@ def get_watchlist_tickers(name):
         watchlist_tickers.append(result['symbol'])
     return watchlist_tickers
 
+def get_most_active_tickers():
+    # Yahoo's 100 most traded US stocks. Replaces rs.markets.get_top_100(), which
+    # stopped working when Robinhood removed its top 100 list.
+    # Uses its own session so the Robinhood login is never sent to Yahoo.
+    with requests.Session() as session:
+        retry = Retry(total=3, backoff_factor=2, status_forcelist=[429, 500, 502, 503, 504],
+                      respect_retry_after_header=False)
+        session.mount('https://', HTTPAdapter(max_retries=retry))
+        response = session.get('https://query1.finance.yahoo.com/v1/finance/screener/predefined/saved',
+                               params={'scrIds': 'most_actives', 'count': 100},
+                               headers={'User-Agent': 'Mozilla/5.0'}, # Yahoo often rejects the default one
+                               timeout=30)
+    response.raise_for_status()
+    quotes = response.json()['finance']['result'][0]['quotes']
+    # Yahoo writes share classes as BRK-B, Robinhood as BRK.B
+    tickers = [quote['symbol'].replace('-', '.') for quote in quotes if quote.get('quoteType') == 'EQUITY']
+    if not tickers:
+        raise RuntimeError('Yahoo returned no stocks')
+    return tickers
+
 def get_tickers():
     # if one list can't be loaded, carry on with the others
     tickers = []
     try:
-        tickers += rs.markets.get_top_100(info='symbol') # gathers top 100 tickers on Robinhood
+        tickers += get_most_active_tickers()
     except Exception as e:
-        warn('Could not load the Robinhood top 100: ' + repr(e))
+        warn('Could not load the Yahoo most active stocks: ' + repr(e))
     for name in ['weed stocks', 'State Street Sectors', 'Vanguard Sectors', 'watchlist']:
         try:
             tickers += get_watchlist_tickers(name)
